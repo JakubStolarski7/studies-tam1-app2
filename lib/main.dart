@@ -1,8 +1,17 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
-import 'services/task_repository.dart';
-import 'services/task_api_service.dart';
+import 'package:hive_ce_flutter/hive_flutter.dart';
 
-void main() {
+import 'models/task.dart';
+import 'services/task_local_database.dart';
+import 'services/task_sync_service.dart';
+
+
+
+void main() async{
+  WidgetsFlutterBinding.ensureInitialized();
+  await Hive.initFlutter();
+  await Hive.openBox("tasks");
   runApp(MyApp());
 }
 
@@ -11,7 +20,7 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return const MaterialApp(
       debugShowCheckedModeBanner: false,
       home: HomeScreen(),
     );
@@ -26,58 +35,58 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<void> _fetchFuture;
-
+  late Future<List<Task>> tasksFuture;
   String selectedFilter = "wszystkie";
 
   @override
   void initState() {
     super.initState();
-    _fetchFuture = _initData();
+    tasksFuture = loadTasks();
   }
 
-  Future<void> _initData() async {
-    final apiTasks = await TaskApiService.fetchTasks();
-    TaskRepository.tasks.addAll(apiTasks);
+  Future<List<Task>> loadTasks() async {
+    await TaskSyncService.loadInitialDataIfNeeded();
+    return TaskLocalDatabase.getTasks();
+  }
+
+  void refreshTasks(){
+    setState(() {
+      tasksFuture = loadTasks();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text("KrakFlow"),
+        title: const Text("KrakFlow"),
         actions: [
           IconButton(
-            icon: Icon(Icons.delete_sweep),
+            icon: const Icon(Icons.delete_sweep),
             onPressed: () {
-              if (TaskRepository.tasks.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text("Lista zadań jest już pusta.")),
-                );
-                return;
-              }
               showDialog(
                 context: context,
                 builder: (context) {
                   return AlertDialog(
-                    title: Text("Potwierdzenie"),
-                    content: Text("Czy na pewno chcesz usunąć wszystkie zadania?"),
+                    title: const Text("Potwierdzenie"),
+                    content: const Text("Czy na pewno chcesz usunąć wszystkie zadania?"),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
                         child: Text("Anuluj"),
                       ),
                       TextButton(
-                        onPressed: () {
-                          setState(() {
-                            TaskRepository.tasks.clear(); // Czyści listę
-                          });
-                          Navigator.pop(context);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text("Usunięto wszystkie zadania")),
-                          );
+                        onPressed: () async {
+                  await TaskLocalDatabase.deleteAllTasks();
+                  refreshTasks();
+                  if (context.mounted){
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Usunięto wszystkie zadania")),
+                            );
+                          }
                         },
-                        child: Text("Usuń", style: TextStyle(color: Colors.red)),
+                        child: const Text("Usuń", style: TextStyle(color: Colors.red)),
                       ),
                     ],
                   );
@@ -88,12 +97,12 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
 
-      body: FutureBuilder<void>(
-        future: _fetchFuture,
+      body: FutureBuilder<List<Task>>(
+        future: tasksFuture,
         builder: (context, snapshot) {
 
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return Center(child: CircularProgressIndicator());
+            return const Center(child: CircularProgressIndicator());
           }
 
           if (snapshot.hasError) {
@@ -105,14 +114,18 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
 
-          List<Task> filteredTasks = TaskRepository.tasks;
+          final tasks = snapshot.data ?? [];
+
+          List<Task> filteredTasks = tasks;
           if (selectedFilter == "wykonane") {
-            filteredTasks = TaskRepository.tasks.where((task) => task.done).toList();
+            filteredTasks = tasks.where((task) => task.done).toList();
           } else if (selectedFilter == "do zrobienia") {
-            filteredTasks = TaskRepository.tasks.where((task) => !task.done).toList();
+            filteredTasks = tasks.where((task) => !task.done).toList();
           }
 
-          int completedTasks = TaskRepository.tasks.where((task) => task.done).length;
+
+          int allTasks = tasks.length;
+          int completedTasks = tasks.where((task) => task.done).length;
 
           return Padding(
             padding: EdgeInsets.all(16.0),
@@ -120,7 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  "Masz dziś ${TaskRepository.tasks.length} zadania (Wykonane: $completedTasks)",
+                  "Masz dziś ${allTasks} zadania (Wykonane: $completedTasks)",
                   style: TextStyle(fontSize: 16),
                 ),
                 SizedBox(height: 16),
@@ -133,34 +146,34 @@ class _HomeScreenState extends State<HomeScreen> {
                         foregroundColor: selectedFilter == "wszystkie" ? Colors.blue : Colors.grey,
                       ),
                       onPressed: () => setState(() => selectedFilter = "wszystkie"),
-                      child: Text("Wszystkie"),
+                      child: const Text("Wszystkie"),
                     ),
                     TextButton(
                       style: TextButton.styleFrom(
                         foregroundColor: selectedFilter == "do zrobienia" ? Colors.blue : Colors.grey,
                       ),
                       onPressed: () => setState(() => selectedFilter = "do zrobienia"),
-                      child: Text("Do zrobienia"),
+                      child: const Text("Do zrobienia"),
                     ),
                     TextButton(
                       style: TextButton.styleFrom(
                         foregroundColor: selectedFilter == "wykonane" ? Colors.blue : Colors.grey,
                       ),
                       onPressed: () => setState(() => selectedFilter = "wykonane"),
-                      child: Text("Wykonane"),
+                      child: const Text("Wykonane"),
                     ),
                   ],
                 ),
-                SizedBox(height: 16),
+                const SizedBox(height: 16),
 
-                Text(
+                const Text(
                   "Dzisiejsze zadania",
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                SizedBox(height: 16),
+                const SizedBox(height: 16),
 
                 Expanded(
                   child: ListView.builder(
@@ -169,48 +182,52 @@ class _HomeScreenState extends State<HomeScreen> {
                       final task = filteredTasks[index];
 
                       return Dismissible(
-                        key: ValueKey(task.title + index.toString()),
+                        key: ValueKey(task.id.toString()),
                         direction: DismissDirection.endToStart,
                         background: Container(
                           color: Colors.red,
                           alignment: Alignment.centerRight,
-                          padding: EdgeInsets.only(right: 20),
-                          child: Icon(Icons.delete, color: Colors.white),
+                          padding: const EdgeInsets.only(right: 20),
+                          child: const Icon(Icons.delete, color: Colors.white),
                         ),
-                        onDismissed: (direction) {
-                          setState(() {
-                            TaskRepository.tasks.remove(task);
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text("Zadanie usunięte: ${task.title}")),
-                          );
-                        },
-                        child: TaskCard(
-                          title: task.title,
-                          subtitle: "termin: ${task.deadline} | priorytet: ${task.priority}",
-                          done: task.done,
-                          onChanged: (value) {
-                            setState(() {
-                              task.done = value!;
-                            });
-                          },
-                          onTap: () async {
-                            final Task? updatedTask = await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => EditTaskScreen(task: task),
-                              ),
-                            );
-
-                            if (updatedTask != null) {
-                              setState(() {
-                                int taskIndex = TaskRepository.tasks.indexOf(task);
-                                if (taskIndex != -1) {
-                                  TaskRepository.tasks[taskIndex] = updatedTask;
-                                }
-                              });
+                        onDismissed: (direction) async{
+                            TaskLocalDatabase.deleteTask(task.id);
+                            refreshTasks();
+                            if(context.mounted){
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text("Zadanie usuniete: ${task.title}")),
+                              );
                             }
                           },
+                          child: TaskCard(
+                            title: task.title,
+                            subtitle: "termin: ${task.deadline} | priorytet: ${task.priority}",
+                            done: task.done,
+                            onChanged: (value) async {
+                              final updatedTask = Task(
+                                id: task.id,
+                                title: task.title,
+                                priority: task.priority,
+                                deadline: task.deadline,
+                                done: value ?? false,
+                              );
+                              await TaskLocalDatabase.updateTask(updatedTask);
+                              refreshTasks();
+                            },
+                            onTap: () async {
+                              final Task? updatedTask = await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      EditTaskScreen(task: task),
+                                ),
+                              );
+
+                              if (updatedTask != null) {
+                                await TaskLocalDatabase.updateTask(updatedTask);
+                                refreshTasks();
+                              }
+                            },
                         ),
                       );
                     },
@@ -230,7 +247,7 @@ class _HomeScreenState extends State<HomeScreen> {
               pageBuilder: (context, animation, secondaryAnimation) => AddTaskScreen(),
               transitionsBuilder: (context, animation, secondaryAnimation, child) {
                 final offsetAnimation = Tween<Offset>(
-                  begin: Offset(1.0, 0.0),
+                  begin: const Offset(1.0, 0.0),
                   end: Offset.zero,
                 ).animate(animation);
                 return SlideTransition(
@@ -242,12 +259,11 @@ class _HomeScreenState extends State<HomeScreen> {
           );
 
           if (newTask != null) {
-            setState(() {
-              TaskRepository.tasks.add(newTask);
-            });
-          }
-        },
-        child: Icon(Icons.add),
+            await TaskLocalDatabase.addTask(newTask);
+            refreshTasks();
+            }
+          },
+          child: Icon(Icons.add),
       ),
     );
   }
@@ -279,30 +295,31 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("Edytuj zadanie")),
+      appBar: AppBar(title: const Text("Edytuj zadanie")),
       body: Padding(
-        padding: EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             TextField(
               controller: titleController,
-              decoration: InputDecoration(labelText: "Tytuł zadania", border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: "Tytuł zadania", border: OutlineInputBorder()),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             TextField(
               controller: deadlineController,
-              decoration: InputDecoration(labelText: "Termin", border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: "Termin", border: OutlineInputBorder()),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             TextField(
               controller: priorityController,
-              decoration: InputDecoration(labelText: "Priorytet", border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: "Priorytet", border: OutlineInputBorder()),
             ),
-            SizedBox(height: 24),
+            const SizedBox(height: 24),
             Center(
               child: ElevatedButton(
                 onPressed: () {
                   final updatedTask = Task(
+                    id: widget.task.id,
                     title: titleController.text,
                     deadline: deadlineController.text,
                     done: widget.task.done,
@@ -331,7 +348,7 @@ class AddTaskScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text("Nowe zadanie"),
+        title: const Text("Nowe zadanie"),
       ),
       body: Padding(
         padding: EdgeInsets.all(16),
@@ -340,32 +357,33 @@ class AddTaskScreen extends StatelessWidget {
           children: [
             TextField(
               controller: titleController,
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 labelText: "Tytuł zadania",
                 border: OutlineInputBorder(),
               ),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             TextField(
               controller: deadlineController,
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 labelText: "Termin",
                 border: OutlineInputBorder(),
               ),
             ),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
             TextField(
               controller: priorityController,
-              decoration: InputDecoration(
+              decoration: const InputDecoration(
                 labelText: "Priorytet (wysoki/średni/niski)",
                 border: OutlineInputBorder(),
               ),
             ),
-            SizedBox(height: 24),
+            const SizedBox(height: 24),
             Center(
               child: ElevatedButton(
                 onPressed: () {
                   final newTask = Task(
+                    id: Random().nextInt(1000000),
                     title: titleController.text,
                     deadline: deadlineController.text,
                     done: false,
@@ -402,7 +420,7 @@ class TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      margin: EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 12),
       child: ListTile(
         onTap: onTap,
         leading: Checkbox(
